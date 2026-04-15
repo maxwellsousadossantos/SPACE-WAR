@@ -1,0 +1,750 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Space War</title>
+    <style>
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+        body { margin: 0; background: #000; overflow: hidden; color: #0ff; font-family: 'Courier New', monospace; touch-action: none; }
+        canvas { display: block; position: absolute; top: 0; left: 0; }
+
+        .ui {
+            position: absolute; top: 12px; left: 16px;
+            pointer-events: none; text-shadow: 0 0 8px #0ff; z-index: 10;
+        }
+        .ui-score { font-size: clamp(16px, 4vw, 24px); }
+        .ui-lives  { font-size: clamp(13px, 3vw, 18px); margin-top: 4px; }
+
+        .overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            display: flex; flex-direction: column; justify-content: center;
+            align-items: center; background: rgba(0,0,0,0.88);
+            text-align: center; z-index: 20; padding: 24px;
+        }
+        .overlay h1 {
+            font-size: clamp(36px, 10vw, 64px);
+            margin: 0 0 12px;
+            text-shadow: 0 0 16px #0ff;
+        }
+        .overlay p { font-size: clamp(13px, 3vw, 18px); margin: 0 0 28px; color: #8ff; }
+
+        .btn-main {
+            padding: clamp(10px,2vw,15px) clamp(24px,5vw,44px);
+            cursor: pointer; background: transparent;
+            border: 2px solid #0ff; color: #0ff;
+            font-weight: bold; font-family: inherit;
+            font-size: clamp(16px, 4vw, 22px); transition: 0.25s;
+        }
+        .btn-main:hover, .btn-main:active { background: #0ff; color: #000; }
+
+        /* Mobile controls */
+        #mobileControls {
+            position: absolute; bottom: 0; left: 0; width: 100%;
+            display: none; z-index: 10;
+            justify-content: space-between; align-items: flex-end;
+            padding: 0 16px 16px;
+            pointer-events: none;
+        }
+        .ctrl-group { display: flex; gap: 10px; pointer-events: all; }
+        .ctrl-btn {
+            width: clamp(64px, 18vw, 88px);
+            height: clamp(64px, 18vw, 88px);
+            border-radius: 50%;
+            border: 2px solid rgba(0,255,255,0.5);
+            background: rgba(0,255,255,0.08);
+            color: #0ff;
+            font-size: clamp(24px, 6.6vw, 35px);
+            display: flex; align-items: center; justify-content: center;
+            user-select: none; cursor: pointer;
+            transition: background 0.1s;
+        }
+        .ctrl-btn:active, .ctrl-btn.pressed {
+            background: rgba(0,255,255,0.28);
+            border-color: #0ff;
+        }
+        .ctrl-fire {
+            width: clamp(72px, 20vw, 96px);
+            height: clamp(72px, 20vw, 96px);
+            border-color: rgba(255,255,0,0.5);
+            background: rgba(255,255,0,0.08);
+            color: #ff0;
+        }
+        .ctrl-fire:active, .ctrl-fire.pressed {
+            background: rgba(255,255,0,0.28);
+            border-color: #ff0;
+        }
+        
+        .ship-select {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            display: none; z-index: 25;
+            background: rgba(0,0,0,0.95);
+            justify-content: center; align-items: center;
+            flex-direction: column;
+        }
+        .ship-select.active { display: flex; }
+        .ship-select h2 {
+            font-size: clamp(24px, 6vw, 48px);
+            color: #0ff; margin-bottom: 32px;
+            text-shadow: 0 0 16px #0ff;
+        }
+        .ships-container {
+            display: flex; gap: 24px; justify-content: center;
+            flex-wrap: wrap; max-width: 90vw;
+        }
+        .ship-option {
+            padding: clamp(12px, 3vw, 24px);
+            border: 3px solid #0ff;
+            background: rgba(0,255,255,0.1);
+            cursor: pointer; transition: 0.3s;
+            text-align: center; min-width: 100px;
+            font-size: clamp(16px, 4vw, 24px);
+        }
+        .ship-option:hover {
+            background: rgba(0,255,255,0.3);
+            transform: scale(1.05);
+        }
+        .ship-option span { display: block; font-size: clamp(12px, 2vw, 16px); color: #8ff; margin-top: 8px; }
+    </style>
+</head>
+<body>
+
+<div class="ui">
+    <div class="ui-score">PONTOS: <span id="score">0</span></div>
+    <div class="ui-lives">VIDAS: <span id="lives">3</span></div>
+</div>
+
+<div id="startScreen" class="overlay">
+    <h1>SPACE WAR</h1>
+    <h2>By Rangel Pontes</h2>
+    <h3>CETI-JP GAME DESIGNER</h3>
+    <p id="startHint">Use SETAS para mover, W/S para cima/baixo e ESPAÇO para atirar</p>
+    <button class="btn-main" id="startBtn">INICIAR MISSÃO</button>
+</div>
+
+<div id="gameOver" class="overlay" style="display:none;">
+    <h1>FIM DE JOGO</h1>
+    <p id="finalScore" style="font-size:clamp(18px,4vw,26px);"></p>
+    <button class="btn-main" onclick="location.reload()">RECOMEÇAR</button>
+</div>
+
+<div id="shipSelect" class="ship-select">
+    <h2>ESCOLHA SUA NAVE</h2>
+    <div class="ships-container">
+        <div class="ship-option" onclick="selectShip(1)">
+            🛸 CAÇA<span>1 Canhão</span>
+        </div>
+        <div class="ship-option" onclick="selectShip(2)">
+            🛰️ INTERCEPTOR<span>2 Canhões</span>
+        </div>
+        <div class="ship-option" onclick="selectShip(3)">
+            ⚔️ DESTRUIDOR<span>3 Canhões</span>
+        </div>
+    </div>
+</div>
+
+<canvas id="gameCanvas"></canvas>
+
+<div id="mobileControls">
+    <div class="ctrl-group">
+        <div class="ctrl-btn" id="btnLeft">&#9664;</div>
+        <div class="ctrl-btn" id="btnRight">&#9654;</div>
+    </div>
+    <div class="ctrl-group">
+        <div class="ctrl-btn ctrl-fire" id="btnFire">&#9650;</div>
+    </div>
+</div>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx    = canvas.getContext("2d");
+
+function resize() {
+    canvas.width  = window.innerWidth;
+    canvas.height = window.innerHeight;
+}
+resize();
+window.addEventListener("resize", resize);
+
+let audioCtx;
+let score = 0, lives = 3;
+let gameActive = false;
+let difficulty = 0.03;
+let shootCooldown = 0;
+const SHOOT_INTERVAL = 12;
+let playerImmune = false;
+let immuneTime = 0;
+let playerCannonLevel = 1;
+let lastBonusScore5000 = -5000;
+let lastBonusScore8000 = -8000;
+let lastDifficultyScore5000 = -5000;
+let lastBonusScore10000 = -10000;
+let wingmanCooldown = 0;
+let gamePaused = false;
+let explosionParticles = [];
+let wingmanActive = false;
+let wingmanCollected = false;
+
+const isMobile = () => window.matchMedia("(pointer: coarse)").matches || window.innerWidth < 700;
+
+function detectMobile() {
+    if (isMobile()) {
+        document.getElementById("startHint").textContent = "Use os botões na tela para mover e atirar";
+        document.getElementById("mobileControls").style.display = "flex";
+    }
+}
+
+function playSound(freq, type, duration) {
+    try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc  = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+        osc.start();
+        osc.stop(audioCtx.currentTime + duration);
+    } catch(e) {}
+}
+
+class Star {
+    constructor(randomY) {
+        this.reset();
+        if (randomY) this.y = Math.random() * canvas.height;
+    }
+    reset() {
+        this.x     = Math.random() * canvas.width;
+        this.y     = 0;
+        this.size  = Math.random() * 2 + 0.5;
+        this.speed = Math.random() * 2.5 + 0.8;
+    }
+    update() {
+        this.y += this.speed;
+        if (this.y > canvas.height) this.reset();
+        ctx.fillStyle = `rgba(255,255,255,${0.4 + this.size * 0.2})`;
+        ctx.fillRect(this.x, this.y, this.size, this.size);
+    }
+}
+
+class Particle {
+    constructor(x, y, color) {
+        this.x = x; this.y = y; this.color = color;
+        this.vx = (Math.random() - 0.5) * 7;
+        this.vy = (Math.random() - 0.5) * 7;
+        this.life = 1.0;
+    }
+    update() {
+        this.x += this.vx; this.y += this.vy; this.life -= 0.035;
+        ctx.globalAlpha = Math.max(0, this.life);
+        ctx.fillStyle = this.color;
+        ctx.fillRect(this.x, this.y, 3, 3);
+        ctx.globalAlpha = 1;
+    }
+    get dead() { return this.life <= 0; }
+}
+
+const player = { x: 0, y: 0, speed: 7.6, vertSpeed: 5.7 };
+const stars  = Array.from({ length: 80 }, () => new Star(true));
+let enemies = [], projectiles = [], particles = [];
+const keys  = {};
+
+// Mobile touch state
+const touch = { left: false, right: false, fire: false };
+
+function setupMobileButtons() {
+    function hold(el, prop) {
+        el.addEventListener("touchstart", e => { e.preventDefault(); touch[prop] = true; el.classList.add("pressed"); }, { passive: false });
+        el.addEventListener("touchend",   e => { e.preventDefault(); touch[prop] = false; el.classList.remove("pressed"); });
+        el.addEventListener("touchcancel",e => { touch[prop] = false; el.classList.remove("pressed"); });
+        el.addEventListener("mousedown",  ()=> { touch[prop] = true;  el.classList.add("pressed"); });
+        el.addEventListener("mouseup",    ()=> { touch[prop] = false; el.classList.remove("pressed"); });
+    }
+    hold(document.getElementById("btnLeft"),  "left");
+    hold(document.getElementById("btnRight"), "right");
+    hold(document.getElementById("btnFire"),  "fire");
+}
+
+function startGame() {
+    player.x = canvas.width / 2;
+    player.y = canvas.height - 130;
+    document.getElementById("startScreen").style.display = "none";
+    detectMobile();
+    gameActive = true;
+    requestAnimationFrame(loop);
+}
+
+document.getElementById("startBtn").addEventListener("click", startGame);
+document.getElementById("startBtn").addEventListener("touchend", e => { e.preventDefault(); startGame(); });
+
+window.addEventListener("keydown", e => {
+    keys[e.code] = true;
+    if (e.code === "Space") e.preventDefault();
+});
+window.addEventListener("keyup", e => { keys[e.code] = false; });
+
+function spawnBullet() {
+    if (playerCannonLevel === 1) {
+        projectiles.push({ x: player.x, y: player.y - 22, active: true, source: "player", speed: 15.2 });
+    } else if (playerCannonLevel === 2) {
+        projectiles.push({ x: player.x - 8, y: player.y - 22, active: true, source: "player", speed: 15.2 });
+        projectiles.push({ x: player.x + 8, y: player.y - 22, active: true, source: "player", speed: 15.2 });
+    } else if (playerCannonLevel >= 3) {
+        projectiles.push({ x: player.x - 12, y: player.y - 22, active: true, source: "player", speed: 15.2 });
+        projectiles.push({ x: player.x, y: player.y - 22, active: true, source: "player", speed: 15.2 });
+        projectiles.push({ x: player.x + 12, y: player.y - 22, active: true, source: "player", speed: 15.2 });
+    }
+    playSound(600, "triangle", 0.1);
+}
+
+function spawnWingmanBullet() {
+    // Wingman fires from left side, 20% slower (12.16 is 20% slower than 15.2)
+    const wingmanX = player.x - 28;
+    const wingmanY = player.y + 4;
+    projectiles.push({ x: wingmanX, y: wingmanY - 14, active: true, source: "wingman", speed: 12.16 });
+    playSound(550, "triangle", 0.08);
+}
+
+function showShipSelection() {
+    document.getElementById("shipSelect").classList.add("active");
+}
+
+function selectShip(level) {
+    playerCannonLevel = level;
+    document.getElementById("shipSelect").classList.remove("active");
+    gamePaused = false;
+    wingmanCollected = false;
+}
+
+function createExplosion(x, y, size) {
+    for (let i = 0; i < 20 + size; i++) {
+        explosionParticles.push({
+            x: x,
+            y: y,
+            vx: (Math.random() - 0.5) * 12,
+            vy: (Math.random() - 0.5) * 12 - 2,
+            life: 1.0,
+            size: Math.random() * 4 + 2,
+            color: i % 3 === 0 ? "#ff0" : i % 3 === 1 ? "#f80" : "#f00"
+        });
+    }
+}
+
+function loop() {
+    if (!gameActive) return;
+    requestAnimationFrame(loop);
+    
+    if (gamePaused) {
+        // Draw background while paused
+        ctx.fillStyle = "rgba(0,0,0,0.3)";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        stars.forEach(s => s.update());
+        explosionParticles = explosionParticles.filter(p => {
+            p.x += p.vx; p.y += p.vy; p.life -= 0.02;
+            ctx.globalAlpha = Math.max(0, p.life);
+            ctx.fillStyle = p.color;
+            ctx.fillRect(p.x, p.y, p.size, p.size);
+            ctx.globalAlpha = 1;
+            return p.life > 0;
+        });
+        return;
+    }
+
+    // Check bonuses
+    if (score >= lastBonusScore5000 + 5000) {
+        lastBonusScore5000 = Math.floor(score / 5000) * 5000;
+        playerImmune = true;
+        immuneTime = 480; // 8 seconds at 60fps
+        gamePaused = true; // Pause to select ship
+        playSound(1200, "sine", 0.3);
+        showShipSelection();
+    }
+    if (score >= lastBonusScore8000 + 8000) {
+        lastBonusScore8000 = Math.floor(score / 8000) * 8000;
+        if (playerCannonLevel < 3) playerCannonLevel++;
+        playSound(880, "sine", 0.4);
+    }
+    if (score >= lastBonusScore10000 + 10000) {
+        lastBonusScore10000 = Math.floor(score / 10000) * 10000;
+        playSound(1600, "sine", 0.4);
+    }
+    
+    // Check if wingman should be active (only between 10000-19999, 30000-39999, etc.)
+    wingmanActive = Math.floor(score / 10000) % 2 === 1;
+    
+    // Increase difficulty every 5000 points
+    if (score >= lastDifficultyScore5000 + 5000) {
+        lastDifficultyScore5000 = Math.floor(score / 5000) * 5000;
+        difficulty = Math.min(difficulty + 0.008, 0.14);
+        playSound(440, "square", 0.2);
+    }
+
+    // Update immune time
+    if (playerImmune) {
+        immuneTime--;
+        if (immuneTime <= 0) playerImmune = false;
+    }
+
+    // Dynamic background color based on difficulty/speed
+    const colorIntensity = Math.min(difficulty * 3, 0.35);
+    ctx.fillStyle = `rgba(0,${Math.floor(colorIntensity * 100)},${Math.floor(colorIntensity * 80)},0.22)`;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    stars.forEach(s => s.update());
+    particles = particles.filter(p => { p.update(); return !p.dead; });
+
+    const goLeft  = keys["ArrowLeft"]  || keys["KeyA"] || touch.left;
+    const goRight = keys["ArrowRight"] || keys["KeyD"] || touch.right;
+    const goUp    = keys["ArrowUp"]    || keys["KeyW"];
+    const goDown  = keys["ArrowDown"]  || keys["KeyS"];
+    const shooting = keys["Space"] || touch.fire;
+
+    if (goLeft  && player.x > 28)                  player.x -= player.speed;
+    if (goRight && player.x < canvas.width - 28)   player.x += player.speed;
+    if (goUp    && player.y > 50)                   player.y -= player.vertSpeed;
+    if (goDown  && player.y < canvas.height - 60)  player.y += player.vertSpeed;
+
+    shootCooldown--;
+    wingmanCooldown--;
+    if (shooting && shootCooldown <= 0) {
+        spawnBullet();
+        shootCooldown = SHOOT_INTERVAL;
+        // Wingman fires with player
+        if (wingmanActive && wingmanCooldown <= 0) {
+            spawnWingmanBullet();
+            wingmanCooldown = SHOOT_INTERVAL;
+        }
+    }
+
+    // Draw player ship - Advanced Pixel Art with Enhanced Design
+    const px = player.x, py = player.y;
+    
+    // Immune effect - blinking
+    if (playerImmune && Math.floor(immuneTime / 10) % 2 === 0) {
+        ctx.globalAlpha = 0.6;
+    }
+    
+    // Hull base - Main sleek fuselage
+    ctx.fillStyle = "#0ff";
+    ctx.fillRect(px - 6, py - 28, 12, 26);    // Central body
+    
+    // Nose cone - Pointed tip
+    ctx.beginPath();
+    ctx.moveTo(px - 6, py - 28);
+    ctx.lineTo(px + 6, py - 28);
+    ctx.lineTo(px, py - 36);
+    ctx.closePath();
+    ctx.fill();
+    
+    // Cockpit sections
+    ctx.fillStyle = "#06f";
+    ctx.fillRect(px - 2, py - 26, 4, 5);
+    ctx.fillRect(px - 4, py - 20, 2, 3);
+    ctx.fillRect(px + 2, py - 20, 2, 3);
+    
+    // Left wing - Dynamic streamlined
+    ctx.fillStyle = "#077";
+    ctx.beginPath();
+    ctx.moveTo(px - 6, py - 14);
+    ctx.lineTo(px - 18, py - 10);
+    ctx.lineTo(px - 18, py - 2);
+    ctx.lineTo(px - 6, py - 6);
+    ctx.closePath();
+    ctx.fill();
+    
+    // Right wing - Dynamic streamlined
+    ctx.beginPath();
+    ctx.moveTo(px + 6, py - 14);
+    ctx.lineTo(px + 18, py - 10);
+    ctx.lineTo(px + 18, py - 2);
+    ctx.lineTo(px + 6, py - 6);
+    ctx.closePath();
+    ctx.fill();
+    
+    // Wing tip lights - Red and Blue
+    ctx.fillStyle = "#f00";
+    ctx.fillRect(px - 18, py - 8, 3, 2);
+    ctx.fillStyle = "#00f";
+    ctx.fillRect(px + 15, py - 8, 3, 2);
+    
+    // Engine bell - Main central engine
+    ctx.fillStyle = "#ff0";
+    ctx.beginPath();
+    ctx.ellipse(px, py + 4, 5, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#f80";
+    ctx.beginPath();
+    ctx.ellipse(px, py + 6, 3, 2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    
+    // Side thrusters
+    ctx.fillStyle = "#fa0";
+    ctx.fillRect(px - 9, py + 2, 3, 5);
+    ctx.fillRect(px + 6, py + 2, 3, 5);
+    
+    // Radiator grilles
+    ctx.fillStyle = "#066";
+    for (let i = 0; i < 3; i++) {
+        ctx.fillRect(px - 5, py - 8 + i * 3, 10, 1);
+    }
+    
+    ctx.globalAlpha = 1;
+
+    // Engine exhaust trail - Enhanced Main thruster with animation
+    // Get a pseudo-random flicker based on frame time for animated effect
+    const flicker = Math.sin(Date.now() * 0.005) * 2 + 3;
+    
+    // Outer glow layer - reddish
+    ctx.fillStyle = "rgba(255,50,0,0.25)";
+    ctx.beginPath();
+    ctx.ellipse(px, py + 16 + flicker, 10, 12, 0, 0, Math.PI * 2);
+    ctx.fill();
+    
+    // Mid glow layer - orange
+    ctx.fillStyle = "rgba(255,120,0,0.35)";
+    ctx.beginPath();
+    ctx.ellipse(px, py + 14 + flicker * 0.8, 8, 10, 0, 0, Math.PI * 2);
+    ctx.fill();
+    
+    // Main flame core - bright yellow
+    ctx.fillStyle = "rgba(255,200,50,0.4)";
+    ctx.beginPath();
+    ctx.ellipse(px, py + 12, 7, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    
+    // Inner bright core
+    ctx.fillStyle = "rgba(255,255,150,0.35)";
+    ctx.beginPath();
+    ctx.ellipse(px, py + 11, 4, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    
+    // Flame tips - jagged effect
+    ctx.fillStyle = "rgba(255,150,0,0.3)";
+    ctx.beginPath();
+    ctx.moveTo(px - 8, py + 20 + flicker);
+    ctx.lineTo(px - 5, py + 25 + flicker * 1.2);
+    ctx.lineTo(px - 2, py + 22 + flicker);
+    ctx.lineTo(px + 2, py + 26 + flicker * 1.1);
+    ctx.lineTo(px + 5, py + 23 + flicker);
+    ctx.lineTo(px + 8, py + 25 + flicker * 0.9);
+    ctx.lineTo(px + 6, py + 18);
+    ctx.lineTo(px, py + 16);
+    ctx.lineTo(px - 6, py + 18);
+    ctx.closePath();
+    ctx.fill();
+    
+    // Extended tail glow
+    ctx.fillStyle = "rgba(255,100,0,0.15)";
+    ctx.beginPath();
+    ctx.ellipse(px, py + 24, 10, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    
+    // Left side thruster flames - enhanced
+    ctx.fillStyle = "rgba(255,160,40,0.4)";
+    ctx.beginPath();
+    ctx.moveTo(px - 9, py + 7);
+    ctx.lineTo(px - 14, py + 10 + flicker * 0.5);
+    ctx.lineTo(px - 10, py + 13);
+    ctx.closePath();
+    ctx.fill();
+    
+    ctx.fillStyle = "rgba(255,200,80,0.25)";
+    ctx.beginPath();
+    ctx.ellipse(px - 11, py + 10, 3, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    
+    // Right side thruster flames - enhanced
+    ctx.fillStyle = "rgba(255,160,40,0.4)";
+    ctx.beginPath();
+    ctx.moveTo(px + 9, py + 7);
+    ctx.lineTo(px + 14, py + 10 + flicker * 0.5);
+    ctx.lineTo(px + 10, py + 13);
+    ctx.closePath();
+    ctx.fill();
+    
+    ctx.fillStyle = "rgba(255,200,80,0.25)";
+    ctx.beginPath();
+    ctx.ellipse(px + 11, py + 10, 3, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    
+    // Draw shield if immune
+    if (playerImmune) {
+        ctx.strokeStyle = `rgba(0,255,255,${0.3 + Math.sin(Date.now() * 0.01) * 0.3})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(px, py, 35, 0, Math.PI * 2);
+        ctx.stroke();
+    }
+    
+    // Draw wingman if active (score between 10000-19999, 30000-39999, etc.)
+    if (wingmanActive && !wingmanCollected) {
+        const wx = px - 28;
+        const wy = py + 4;
+        
+        // Wingman shield if immune
+        if (playerImmune) {
+            ctx.strokeStyle = `rgba(0,255,0,${0.2 + Math.sin(Date.now() * 0.01) * 0.2})`;
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.arc(wx, wy, 25, 0, Math.PI * 2);
+            ctx.stroke();
+        }
+        
+        // Wingman ship - smaller support craft
+        ctx.fillStyle = "#0f0";
+        ctx.fillRect(wx - 3, wy - 14, 6, 14);
+        ctx.beginPath();
+        ctx.moveTo(wx - 3, wy - 14);
+        ctx.lineTo(wx + 3, wy - 14);
+        ctx.lineTo(wx, wy - 18);
+        ctx.closePath();
+        ctx.fill();
+        
+        // Wingman cockpit
+        ctx.fillStyle = "#0f0";
+        ctx.fillRect(wx - 1, wy - 12, 2, 2);
+        
+        // Wingman wings
+        ctx.fillStyle = "#0a0";
+        ctx.fillRect(wx - 8, wy - 6, 3, 4);
+        ctx.fillRect(wx + 5, wy - 6, 3, 4);
+        
+        // Wingman engine
+        ctx.fillStyle = "#0f0";
+        ctx.fillRect(wx - 2, wy + 2, 4, 4);
+        
+        // Wingman exhaust
+        ctx.fillStyle = "rgba(0,255,0,0.3)";
+        ctx.fillRect(wx - 3, wy + 6, 6, 4);
+    }
+
+    // Draw explosion particles
+    explosionParticles = explosionParticles.filter(p => {
+        p.x += p.vx; p.y += p.vy; p.life -= 0.02;
+        ctx.globalAlpha = Math.max(0, p.life);
+        ctx.fillStyle = p.color;
+        ctx.fillRect(p.x, p.y, p.size, p.size);
+        ctx.globalAlpha = 1;
+        return p.life > 0;
+    });
+
+    // Projectiles
+    projectiles = projectiles.filter(p => p.y > -10);
+    projectiles.forEach(p => {
+        p.y -= p.speed;
+        // Wingman bullets are green, player bullets are yellow
+        ctx.fillStyle = p.source === "wingman" ? "#0f0" : "#ff0";
+        ctx.fillRect(p.x - 2, p.y, 4, 16);
+    });
+
+    // Spawn enemies
+    if (Math.random() < difficulty) {
+        enemies.push({
+            x: Math.random() * (canvas.width - 44) + 2,
+            y: -42,
+            size: 40,
+            speed: 2.5 + score / 1200,
+            alive: true
+        });
+    }
+
+    // Process enemies
+    const nextEnemies = [];
+    for (const en of enemies) {
+        if (!en.alive) continue;
+        en.y += en.speed;
+
+        // Draw enemy as UFO/flying saucer
+        const centerX = en.x + en.size / 2;
+        const centerY = en.y + en.size / 2;
+        
+        // Main saucer disc
+        ctx.fillStyle = "#f05";
+        ctx.beginPath();
+        ctx.ellipse(centerX, centerY - 2, en.size * 0.5, en.size * 0.35, 0, 0, Math.PI * 2);
+        ctx.fill();
+        
+        // Top dome
+        ctx.fillStyle = "#f57";
+        ctx.beginPath();
+        ctx.ellipse(centerX, centerY - 8, en.size * 0.25, en.size * 0.25, 0, 0, Math.PI * 2);
+        ctx.fill();
+        
+        // Lights on saucer
+        ctx.fillStyle = "#ff6";
+        for (let i = -2; i <= 2; i++) {
+            if (i === 0) continue;
+            ctx.beginPath();
+            ctx.arc(centerX + i * 6, centerY + 2, 3, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        
+        // Bottom pod
+        ctx.fillStyle = "#d03";
+        ctx.beginPath();
+        ctx.ellipse(centerX, centerY + 6, en.size * 0.15, en.size * 0.2, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Bullet collision
+        let hit = false;
+        for (const pr of projectiles) {
+            if (pr.x > en.x && pr.x < en.x + en.size &&
+                pr.y > en.y && pr.y < en.y + en.size) {
+                for (let i = 0; i < 12; i++)
+                    particles.push(new Particle(en.x + en.size / 2, en.y + en.size / 2, i % 2 ? "#f05" : "#fa0"));
+                pr.y = -999; // mark for removal
+                score += 100;
+                difficulty = Math.min(difficulty + 0.001, 0.14);
+                document.getElementById("score").innerText = score;
+                playSound(160, "square", 0.18);
+                hit = true;
+                break;
+            }
+        }
+        if (hit) continue;
+
+        // Wingman collision - gain extra life
+        if (wingmanActive && !wingmanCollected &&
+            Math.abs(en.x - (px - 28)) < 30 && Math.abs(en.y - py) < 30) {
+            wingmanCollected = true;
+            lives++;
+            document.getElementById("lives").innerText = lives;
+            createExplosion(px - 28, py + 4, 4);
+            playSound(800, "sine", 0.3);
+            en.alive = false;
+            continue;
+        }
+
+        // Player collision (immune check)
+        if (!playerImmune && en.y + en.size > py - 22 &&
+            en.y < py + 18 &&
+            en.x < px + 18 &&
+            en.x + en.size > px - 18) {
+            createExplosion(px, py, 3);
+            lives--;
+            document.getElementById("lives").innerText = lives;
+            playSound(60, "sawtooth", 0.5);
+            if (lives <= 0) {
+                createExplosion(px, py, 5);
+                gameActive = false;
+                setTimeout(() => {
+                    document.getElementById("gameOver").style.display = "flex";
+                    document.getElementById("finalScore").innerText = "PONTUAÇÃO: " + score;
+                }, 400);
+                return;
+            }
+            en.alive = false;
+            continue;
+        }
+
+        if (en.y < canvas.height + 50) nextEnemies.push(en);
+    }
+    enemies = nextEnemies;
+}
+
+setupMobileButtons();
+</script>
+</body>
+</html>
