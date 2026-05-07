@@ -128,19 +128,8 @@
     <button class="btn-main" onclick="location.reload()">RECOMEÇAR</button>
 </div>
 
-<div id="shipSelect" class="ship-select">
-    <h2>ESCOLHA SUA NAVE</h2>
-    <div class="ships-container">
-        <div class="ship-option" onclick="selectShip(1)">
-            🛸 CAÇA<span>1 Canhão</span>
-        </div>
-        <div class="ship-option" onclick="selectShip(2)">
-            🛰️ INTERCEPTOR<span>2 Canhões</span>
-        </div>
-        <div class="ship-option" onclick="selectShip(3)">
-            ⚔️ DESTRUIDOR<span>3 Canhões</span>
-        </div>
-    </div>
+<div id="shipSelect" class="ship-select" style="display:none;">
+    <!-- Seleção automática agora -->
 </div>
 
 <canvas id="gameCanvas"></canvas>
@@ -176,14 +165,37 @@ let playerImmune = false;
 let immuneTime = 0;
 let playerCannonLevel = 1;
 let lastBonusScore5000 = -5000;
-let lastBonusScore8000 = -8000;
-let lastDifficultyScore5000 = -5000;
+let lastDifficultyScore5000 = 0;
+let lastKamikazeScore1500 = 0;
 let lastBonusScore10000 = -10000;
+let enemyBaseSpeed = 2.5;
+let enemySpeedFactor = 1;
+let enemyShootChance = 0.13;
+const maxEnemyShootChance = 0.15;
 let wingmanCooldown = 0;
 let gamePaused = false;
 let explosionParticles = [];
 let wingmanActive = false;
 let wingmanCollected = false;
+let lifeBoxes = [];
+let boss = null;
+let bossActive = false;
+let initialShieldTime = 480; // 8 segundos a 60fps
+let laserBuffer = null;
+let bossExplosionBuffer = null;
+let enemyExplosionBuffer = null;
+
+const enemyImage = new Image();
+enemyImage.src = "images/enemy-ship.jpg";
+let enemyImageLoaded = false;
+enemyImage.onload = () => enemyImageLoaded = true;
+enemyImage.onerror = () => enemyImageLoaded = false;
+
+const playerImage = new Image();
+playerImage.src = "images/player-ship.png";
+let playerImageLoaded = false;
+playerImage.onload = () => playerImageLoaded = true;
+playerImage.onerror = () => playerImageLoaded = false;
 
 const isMobile = () => window.matchMedia("(pointer: coarse)").matches || window.innerWidth < 700;
 
@@ -191,6 +203,24 @@ function detectMobile() {
     if (isMobile()) {
         document.getElementById("startHint").textContent = "Use os botões na tela para mover e atirar";
         document.getElementById("mobileControls").style.display = "flex";
+    }
+}
+
+async function loadAudio() {
+    try {
+        const laserResponse = await fetch('freesound_community-single-gunshot-54-40780.mp3');
+        const laserArrayBuffer = await laserResponse.arrayBuffer();
+        laserBuffer = await audioCtx.decodeAudioData(laserArrayBuffer);
+
+        const bossExplosionResponse = await fetch('u_xg7ssi08yr-bomb-explosion-2-381970.mp3');
+        const bossExplosionArrayBuffer = await bossExplosionResponse.arrayBuffer();
+        bossExplosionBuffer = await audioCtx.decodeAudioData(bossExplosionArrayBuffer);
+
+        const enemyExplosionResponse = await fetch('daviddumaisaudio-sci-fi-explosion-09-190268.mp3');
+        const enemyExplosionArrayBuffer = await enemyExplosionResponse.arrayBuffer();
+        enemyExplosionBuffer = await audioCtx.decodeAudioData(enemyExplosionArrayBuffer);
+    } catch (e) {
+        console.log('Audio load failed, using synth');
     }
 }
 
@@ -270,6 +300,10 @@ function setupMobileButtons() {
 function startGame() {
     player.x = canvas.width / 2;
     player.y = canvas.height - 130;
+    selectShip(1); // Inicia com primeira nave
+    playerImmune = true; // Escudo inicial
+    immuneTime = initialShieldTime;
+    loadAudio(); // Carregar áudio
     document.getElementById("startScreen").style.display = "none";
     detectMobile();
     gameActive = true;
@@ -287,24 +321,75 @@ window.addEventListener("keyup", e => { keys[e.code] = false; });
 
 function spawnBullet() {
     if (playerCannonLevel === 1) {
-        projectiles.push({ x: player.x, y: player.y - 22, active: true, source: "player", speed: 15.2 });
+        projectiles.push({ x: player.x, y: player.y - 22, vx: 0, vy: -15.2, active: true, source: "player" });
     } else if (playerCannonLevel === 2) {
-        projectiles.push({ x: player.x - 8, y: player.y - 22, active: true, source: "player", speed: 15.2 });
-        projectiles.push({ x: player.x + 8, y: player.y - 22, active: true, source: "player", speed: 15.2 });
+        projectiles.push({ x: player.x - 8, y: player.y - 22, vx: 0, vy: -15.2, active: true, source: "player" });
+        projectiles.push({ x: player.x + 8, y: player.y - 22, vx: 0, vy: -15.2, active: true, source: "player" });
     } else if (playerCannonLevel >= 3) {
-        projectiles.push({ x: player.x - 12, y: player.y - 22, active: true, source: "player", speed: 15.2 });
-        projectiles.push({ x: player.x, y: player.y - 22, active: true, source: "player", speed: 15.2 });
-        projectiles.push({ x: player.x + 12, y: player.y - 22, active: true, source: "player", speed: 15.2 });
+        projectiles.push({ x: player.x - 12, y: player.y - 22, vx: 0, vy: -15.2, active: true, source: "player" });
+        projectiles.push({ x: player.x, y: player.y - 22, vx: 0, vy: -15.2, active: true, source: "player" });
+        projectiles.push({ x: player.x + 12, y: player.y - 22, vx: 0, vy: -15.2, active: true, source: "player" });
     }
-    playSound(600, "triangle", 0.1);
+    playLaserSound();
+}
+
+function playLaserSound() {
+    if (laserBuffer) {
+        const source = audioCtx.createBufferSource();
+        source.buffer = laserBuffer;
+        source.playbackRate.value = 0.55;
+        source.connect(audioCtx.destination);
+        source.start();
+    } else {
+        playSound(1040 , "triangle", 0.12);
+    }
+}
+
+function playBossExplosionSound() {
+    if (bossExplosionBuffer) {
+        const source = audioCtx.createBufferSource();
+        source.buffer = bossExplosionBuffer;
+        source.connect(audioCtx.destination);
+        source.start();
+    } else {
+        playSound(30, "sawtooth", 1.5);
+    }
+}
+
+function playEnemyExplosionSound() {
+    if (enemyExplosionBuffer) {
+        const source = audioCtx.createBufferSource();
+        source.buffer = enemyExplosionBuffer;
+        source.connect(audioCtx.destination);
+        source.start();
+    } else {
+        playSound(50, "sawtooth", 0.5);
+    }
 }
 
 function spawnWingmanBullet() {
     // Wingman fires from left side, 20% slower (12.16 is 20% slower than 15.2)
     const wingmanX = player.x - 28;
     const wingmanY = player.y + 4;
-    projectiles.push({ x: wingmanX, y: wingmanY - 14, active: true, source: "wingman", speed: 12.16 });
-    playSound(550, "triangle", 0.08);
+    projectiles.push({ x: wingmanX, y: wingmanY - 14, vx: 0, vy: -15.2, active: true, source: "wingman" });
+    playSound(1000, "triangle", 0.06);
+}
+
+function spawnEnemyBullet(en) {
+    const originX = en.x + en.size / 2;
+    const originY = en.y + en.size;
+    const dx = player.x - originX;
+    const dy = player.y - originY;
+    const dist = Math.hypot(dx, dy) || 1;
+    const speed = 4 + difficulty * 8;
+    projectiles.push({
+        x: originX,
+        y: originY,
+        vx: dx / dist * speed,
+        vy: dy / dist * speed,
+        active: true,
+        source: "enemy"
+    });
 }
 
 function showShipSelection() {
@@ -313,9 +398,50 @@ function showShipSelection() {
 
 function selectShip(level) {
     playerCannonLevel = level;
-    document.getElementById("shipSelect").classList.remove("active");
-    gamePaused = false;
-    wingmanCollected = false;
+    playerSpeedBonus = 0;
+    playerShield = false;
+    wingmanActive = false;
+}
+
+function checkUpgrades() {
+    if (score >= 25000 && !bossActive) {
+        bossActive = true;
+        spawnBoss();
+    } else if (score >= 10000 && playerCannonLevel < 2) {
+        selectShip(2);
+        wingmanActive = true; // Ativar nave auxiliar
+        createExplosion(player.x, player.y, 5);
+        playSound(300, "triangle", 0.5);
+    } else if (score >= 20000 && playerCannonLevel < 3) {
+        selectShip(3);
+        // Fogo mais rápido será tratado no spawnBullet
+        createExplosion(player.x, player.y, 5);
+        playSound(400, "triangle", 0.5);
+    }
+}
+
+function spawnLifeBoxIfNeeded() {
+    if (score % 5000 === 0 && score > 0 && lifeBoxes.length === 0) {
+        lifeBoxes.push({
+            x: player.x - 20 + Math.random() * 40,
+            y: player.y - 100,
+            size: 40,
+            alive: true
+        });
+    }
+}
+
+function spawnBoss() {
+    boss = {
+        x: canvas.width / 2 - 50,
+        y: -100,
+        width: 100,
+        height: 80,
+        health: 50,
+        alive: true,
+        speed: 2,
+        direction: 1
+    };
 }
 
 function createExplosion(x, y, size) {
@@ -352,20 +478,8 @@ function loop() {
         return;
     }
 
-    // Check bonuses
-    if (score >= lastBonusScore5000 + 5000) {
-        lastBonusScore5000 = Math.floor(score / 5000) * 5000;
-        playerImmune = true;
-        immuneTime = 480; // 8 seconds at 60fps
-        gamePaused = true; // Pause to select ship
-        playSound(1200, "sine", 0.3);
-        showShipSelection();
-    }
-    if (score >= lastBonusScore8000 + 8000) {
-        lastBonusScore8000 = Math.floor(score / 8000) * 8000;
-        if (playerCannonLevel < 3) playerCannonLevel++;
-        playSound(880, "sine", 0.4);
-    }
+    // Check bonuses - agora automático
+    // Removido
     if (score >= lastBonusScore10000 + 10000) {
         lastBonusScore10000 = Math.floor(score / 10000) * 10000;
         playSound(1600, "sine", 0.4);
@@ -374,11 +488,20 @@ function loop() {
     // Check if wingman should be active (only between 10000-19999, 30000-39999, etc.)
     wingmanActive = Math.floor(score / 10000) % 2 === 1;
     
-    // Increase difficulty every 5000 points
+    // Increase enemy shooting chance and speed every 5000 points
     if (score >= lastDifficultyScore5000 + 5000) {
         lastDifficultyScore5000 = Math.floor(score / 5000) * 5000;
-        difficulty = Math.min(difficulty + 0.008, 0.14);
+        enemyShootChance = Math.min(enemyShootChance + 0.01, maxEnemyShootChance);
+        enemySpeedFactor = Math.min(enemySpeedFactor * 1.02, 1.10);
+        enemies.forEach(e => e.speed *= 1.02);
+        difficulty = Math.min(difficulty * 1.015, 0.35);
         playSound(440, "square", 0.2);
+    }
+
+    let spawnKamikaze = false;
+    if (score >= lastKamikazeScore1500 + 1500) {
+        lastKamikazeScore1500 = Math.floor(score / 1500) * 1500;
+        spawnKamikaze = true;
     }
 
     // Update immune time
@@ -410,165 +533,217 @@ function loop() {
     wingmanCooldown--;
     if (shooting && shootCooldown <= 0) {
         spawnBullet();
-        shootCooldown = SHOOT_INTERVAL;
+        let interval = SHOOT_INTERVAL;
+        if (playerCannonLevel >= 3) interval = 6; // Fogo mais rápido
+        shootCooldown = interval;
         // Wingman fires with player
         if (wingmanActive && wingmanCooldown <= 0) {
             spawnWingmanBullet();
-            wingmanCooldown = SHOOT_INTERVAL;
+            wingmanCooldown = interval;
         }
     }
 
-    // Draw player ship - Advanced Pixel Art with Enhanced Design
+    // Draw player ship - use image if loaded
     const px = player.x, py = player.y;
-    
+
     // Immune effect - blinking
     if (playerImmune && Math.floor(immuneTime / 10) % 2 === 0) {
-        ctx.globalAlpha = 0.6;
+        ctx.globalAlpha = 0.65;
     }
-    
-    // Hull base - Main sleek fuselage
-    ctx.fillStyle = "#0ff";
-    ctx.fillRect(px - 6, py - 28, 12, 26);    // Central body
-    
-    // Nose cone - Pointed tip
-    ctx.beginPath();
-    ctx.moveTo(px - 6, py - 28);
-    ctx.lineTo(px + 6, py - 28);
-    ctx.lineTo(px, py - 36);
-    ctx.closePath();
-    ctx.fill();
-    
-    // Cockpit sections
-    ctx.fillStyle = "#06f";
-    ctx.fillRect(px - 2, py - 26, 4, 5);
-    ctx.fillRect(px - 4, py - 20, 2, 3);
-    ctx.fillRect(px + 2, py - 20, 2, 3);
-    
-    // Left wing - Dynamic streamlined
-    ctx.fillStyle = "#077";
-    ctx.beginPath();
-    ctx.moveTo(px - 6, py - 14);
-    ctx.lineTo(px - 18, py - 10);
-    ctx.lineTo(px - 18, py - 2);
-    ctx.lineTo(px - 6, py - 6);
-    ctx.closePath();
-    ctx.fill();
-    
-    // Right wing - Dynamic streamlined
-    ctx.beginPath();
-    ctx.moveTo(px + 6, py - 14);
-    ctx.lineTo(px + 18, py - 10);
-    ctx.lineTo(px + 18, py - 2);
-    ctx.lineTo(px + 6, py - 6);
-    ctx.closePath();
-    ctx.fill();
-    
-    // Wing tip lights - Red and Blue
-    ctx.fillStyle = "#f00";
-    ctx.fillRect(px - 18, py - 8, 3, 2);
-    ctx.fillStyle = "#00f";
-    ctx.fillRect(px + 15, py - 8, 3, 2);
-    
-    // Engine bell - Main central engine
-    ctx.fillStyle = "#ff0";
-    ctx.beginPath();
-    ctx.ellipse(px, py + 4, 5, 4, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = "#f80";
-    ctx.beginPath();
-    ctx.ellipse(px, py + 6, 3, 2, 0, 0, Math.PI * 2);
-    ctx.fill();
-    
-    // Side thrusters
-    ctx.fillStyle = "#fa0";
-    ctx.fillRect(px - 9, py + 2, 3, 5);
-    ctx.fillRect(px + 6, py + 2, 3, 5);
-    
-    // Radiator grilles
-    ctx.fillStyle = "#066";
-    for (let i = 0; i < 3; i++) {
-        ctx.fillRect(px - 5, py - 8 + i * 3, 10, 1);
+
+    const playerSpriteWidth = 72;
+    const playerSpriteHeight = 108;
+    if (playerImageLoaded) {
+        ctx.drawImage(playerImage, px - playerSpriteWidth / 2, py - playerSpriteHeight / 2, playerSpriteWidth, playerSpriteHeight);
+    } else {
+        // Main hull silhouette
+        ctx.fillStyle = "#0ff";
+        ctx.beginPath();
+        ctx.moveTo(px, py - 34);
+        ctx.lineTo(px + 16, py - 12);
+        ctx.lineTo(px + 26, py + 8);
+        ctx.lineTo(px + 18, py + 18);
+        ctx.lineTo(px + 10, py + 22);
+        ctx.lineTo(px - 10, py + 22);
+        ctx.lineTo(px - 18, py + 18);
+        ctx.lineTo(px - 26, py + 8);
+        ctx.lineTo(px - 16, py - 12);
+        ctx.closePath();
+        ctx.fill();
+
+        // Inner fuselage layer
+        ctx.fillStyle = "#06c";
+        ctx.beginPath();
+        ctx.moveTo(px, py - 28);
+        ctx.lineTo(px + 12, py - 8);
+        ctx.lineTo(px + 12, py + 10);
+        ctx.lineTo(px + 6, py + 16);
+        ctx.lineTo(px - 6, py + 16);
+        ctx.lineTo(px - 12, py + 10);
+        ctx.lineTo(px - 12, py - 8);
+        ctx.closePath();
+        ctx.fill();
+
+        // Cockpit canopy
+        ctx.fillStyle = "#6ff";
+        ctx.beginPath();
+        ctx.moveTo(px - 4, py - 20);
+        ctx.quadraticCurveTo(px, py - 30, px + 4, py - 20);
+        ctx.lineTo(px + 4, py - 10);
+        ctx.quadraticCurveTo(px, py - 14, px - 4, py - 10);
+        ctx.closePath();
+        ctx.fill();
+
+        // Center spine
+        ctx.strokeStyle = "#0ff";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(px, py - 28);
+        ctx.lineTo(px, py + 14);
+        ctx.stroke();
+        ctx.lineWidth = 1;
+
+        // Side fins
+        ctx.fillStyle = "#077";
+        ctx.beginPath();
+        ctx.moveTo(px - 14, py - 2);
+        ctx.lineTo(px - 26, py + 4);
+        ctx.lineTo(px - 18, py + 14);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.moveTo(px + 14, py - 2);
+        ctx.lineTo(px + 26, py + 4);
+        ctx.lineTo(px + 18, py + 14);
+        ctx.closePath();
+        ctx.fill();
+
+        // Light bars and panels
+        ctx.fillStyle = "#08f";
+        ctx.fillRect(px - 8, py - 4, 16, 3);
+        ctx.fillStyle = "#0ff";
+        ctx.fillRect(px - 10, py + 4, 20, 2);
+        ctx.fillStyle = "#6ff";
+        ctx.fillRect(px - 3, py + 10, 6, 2);
+
+        // Engine core
+        ctx.fillStyle = "#ff0";
+        ctx.beginPath();
+        ctx.ellipse(px, py + 14, 6, 5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#f80";
+        ctx.beginPath();
+        ctx.ellipse(px, py + 15, 4, 3, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Rails and detail lines
+        ctx.strokeStyle = "rgba(255,255,255,0.25)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(px - 8, py - 8);
+        ctx.lineTo(px + 8, py - 8);
+        ctx.moveTo(px - 6, py + 2);
+        ctx.lineTo(px + 6, py + 2);
+        ctx.stroke();
+
+        ctx.fillStyle = "#0ff";
+        ctx.fillRect(px - 10, py + 18, 20, 2);
     }
-    
+
     ctx.globalAlpha = 1;
 
+    // Upgrades visuais baseados no nível
+    if (playerCannonLevel >= 2) {
+        ctx.fillStyle = "#ff0";
+        ctx.fillRect(px - 12, py - 26, 5, 12);
+        ctx.fillRect(px + 7, py - 26, 5, 12);
+        ctx.fillStyle = "#f80";
+        ctx.fillRect(px - 13, py - 18, 3, 4);
+        ctx.fillRect(px + 10, py - 18, 3, 4);
+    }
+    if (playerCannonLevel >= 3) {
+        ctx.fillStyle = "#f00";
+        ctx.fillRect(px - 15, py - 28, 5, 10);
+        ctx.fillRect(px + 10, py - 28, 5, 10);
+        ctx.fillStyle = "#0ff";
+        ctx.fillRect(px - 22, py - 10, 3, 12);
+        ctx.fillRect(px + 19, py - 10, 3, 12);
+
+        ctx.strokeStyle = "rgba(255,255,255,0.35)";
+        ctx.beginPath();
+        ctx.moveTo(px - 18, py + 2);
+        ctx.lineTo(px - 10, py + 8);
+        ctx.moveTo(px + 18, py + 2);
+        ctx.lineTo(px + 10, py + 8);
+        ctx.stroke();
+    }
+
     // Engine exhaust trail - Enhanced Main thruster with animation
-    // Get a pseudo-random flicker based on frame time for animated effect
     const flicker = Math.sin(Date.now() * 0.005) * 2 + 3;
-    
-    // Outer glow layer - reddish
     ctx.fillStyle = "rgba(255,50,0,0.25)";
     ctx.beginPath();
-    ctx.ellipse(px, py + 16 + flicker, 10, 12, 0, 0, Math.PI * 2);
+    ctx.ellipse(px, py + 18 + flicker, 10, 12, 0, 0, Math.PI * 2);
     ctx.fill();
-    
-    // Mid glow layer - orange
+
     ctx.fillStyle = "rgba(255,120,0,0.35)";
     ctx.beginPath();
-    ctx.ellipse(px, py + 14 + flicker * 0.8, 8, 10, 0, 0, Math.PI * 2);
+    ctx.ellipse(px, py + 16 + flicker * 0.8, 8, 10, 0, 0, Math.PI * 2);
     ctx.fill();
-    
-    // Main flame core - bright yellow
+
     ctx.fillStyle = "rgba(255,200,50,0.4)";
     ctx.beginPath();
-    ctx.ellipse(px, py + 12, 7, 8, 0, 0, Math.PI * 2);
+    ctx.ellipse(px, py + 15, 7, 8, 0, 0, Math.PI * 2);
     ctx.fill();
-    
-    // Inner bright core
+
     ctx.fillStyle = "rgba(255,255,150,0.35)";
     ctx.beginPath();
-    ctx.ellipse(px, py + 11, 4, 5, 0, 0, Math.PI * 2);
+    ctx.ellipse(px, py + 14, 4, 5, 0, 0, Math.PI * 2);
     ctx.fill();
-    
-    // Flame tips - jagged effect
+
     ctx.fillStyle = "rgba(255,150,0,0.3)";
     ctx.beginPath();
-    ctx.moveTo(px - 8, py + 20 + flicker);
-    ctx.lineTo(px - 5, py + 25 + flicker * 1.2);
-    ctx.lineTo(px - 2, py + 22 + flicker);
-    ctx.lineTo(px + 2, py + 26 + flicker * 1.1);
-    ctx.lineTo(px + 5, py + 23 + flicker);
-    ctx.lineTo(px + 8, py + 25 + flicker * 0.9);
-    ctx.lineTo(px + 6, py + 18);
-    ctx.lineTo(px, py + 16);
-    ctx.lineTo(px - 6, py + 18);
+    ctx.moveTo(px - 8, py + 22 + flicker);
+    ctx.lineTo(px - 5, py + 27 + flicker * 1.2);
+    ctx.lineTo(px - 2, py + 24 + flicker);
+    ctx.lineTo(px + 2, py + 27 + flicker * 1.1);
+    ctx.lineTo(px + 5, py + 24 + flicker);
+    ctx.lineTo(px + 8, py + 26 + flicker * 0.9);
+    ctx.lineTo(px + 6, py + 20);
+    ctx.lineTo(px, py + 18);
+    ctx.lineTo(px - 6, py + 20);
     ctx.closePath();
     ctx.fill();
-    
-    // Extended tail glow
+
     ctx.fillStyle = "rgba(255,100,0,0.15)";
     ctx.beginPath();
-    ctx.ellipse(px, py + 24, 10, 8, 0, 0, Math.PI * 2);
+    ctx.ellipse(px, py + 26, 10, 8, 0, 0, Math.PI * 2);
     ctx.fill();
-    
-    // Left side thruster flames - enhanced
+
     ctx.fillStyle = "rgba(255,160,40,0.4)";
     ctx.beginPath();
-    ctx.moveTo(px - 9, py + 7);
-    ctx.lineTo(px - 14, py + 10 + flicker * 0.5);
-    ctx.lineTo(px - 10, py + 13);
+    ctx.moveTo(px - 15, py + 8);
+    ctx.lineTo(px - 20, py + 12 + flicker * 0.5);
+    ctx.lineTo(px - 14, py + 14);
     ctx.closePath();
     ctx.fill();
-    
     ctx.fillStyle = "rgba(255,200,80,0.25)";
     ctx.beginPath();
-    ctx.ellipse(px - 11, py + 10, 3, 4, 0, 0, Math.PI * 2);
+    ctx.ellipse(px - 17, py + 12, 3, 4, 0, 0, Math.PI * 2);
     ctx.fill();
-    
-    // Right side thruster flames - enhanced
+
     ctx.fillStyle = "rgba(255,160,40,0.4)";
     ctx.beginPath();
-    ctx.moveTo(px + 9, py + 7);
-    ctx.lineTo(px + 14, py + 10 + flicker * 0.5);
-    ctx.lineTo(px + 10, py + 13);
+    ctx.moveTo(px + 15, py + 8);
+    ctx.lineTo(px + 20, py + 12 + flicker * 0.5);
+    ctx.lineTo(px + 14, py + 14);
     ctx.closePath();
     ctx.fill();
-    
     ctx.fillStyle = "rgba(255,200,80,0.25)";
     ctx.beginPath();
-    ctx.ellipse(px + 11, py + 10, 3, 4, 0, 0, Math.PI * 2);
+    ctx.ellipse(px + 17, py + 12, 3, 4, 0, 0, Math.PI * 2);
     ctx.fill();
-    
+
     // Draw shield if immune
     if (playerImmune) {
         ctx.strokeStyle = `rgba(0,255,255,${0.3 + Math.sin(Date.now() * 0.01) * 0.3})`;
@@ -577,7 +752,7 @@ function loop() {
         ctx.arc(px, py, 35, 0, Math.PI * 2);
         ctx.stroke();
     }
-    
+
     // Draw wingman if active (score between 10000-19999, 30000-39999, etc.)
     if (wingmanActive && !wingmanCollected) {
         const wx = px - 28;
@@ -631,22 +806,69 @@ function loop() {
     });
 
     // Projectiles
-    projectiles = projectiles.filter(p => p.y > -10);
+    projectiles = projectiles.filter(p => p.active && p.x > -20 && p.x < canvas.width + 20 && p.y > -20 && p.y < canvas.height + 20);
     projectiles.forEach(p => {
-        p.y -= p.speed;
-        // Wingman bullets are green, player bullets are yellow
-        ctx.fillStyle = p.source === "wingman" ? "#0f0" : "#ff0";
-        ctx.fillRect(p.x - 2, p.y, 4, 16);
+        p.x += p.vx;
+        p.y += p.vy;
+
+        if (p.source === "enemy") {
+            const hitPlayer = !playerImmune &&
+                p.x > player.x - 18 && p.x < player.x + 18 &&
+                p.y > player.y - 22 && p.y < player.y + 18;
+            if (hitPlayer) {
+                p.active = false;
+                createExplosion(player.x, player.y, 3);
+                if (playerShield) {
+                    playerImmune = true;
+                    immuneTime = 120;
+                    playSound(400, "triangle", 0.2);
+                } else {
+                    lives--;
+                    document.getElementById("lives").innerText = lives;
+                    playSound(60, "sawtooth", 0.5);
+                }
+                if (lives <= 0) {
+                    createExplosion(player.x, player.y, 5);
+                    gameActive = false;
+                    setTimeout(() => {
+                        document.getElementById("gameOver").style.display = "flex";
+                        document.getElementById("finalScore").innerText = "PONTUAÇÃO: " + score;
+                    }, 400);
+                    return;
+                }
+            }
+        }
+
+        ctx.fillStyle = p.source === "wingman" ? "#0f0" : p.source === "enemy" ? "#f55" : "#ff0";
+        const size = p.source === "enemy" ? 6 : 4;
+        ctx.fillRect(p.x - size / 2, p.y - size / 2, size, size);
     });
 
     // Spawn enemies
-    if (Math.random() < difficulty) {
+    if (!bossActive && Math.random() < difficulty) {
         enemies.push({
             x: Math.random() * (canvas.width - 44) + 2,
             y: -42,
             size: 40,
-            speed: 2.5 + score / 1200,
-            alive: true
+            speed: enemyBaseSpeed * enemySpeedFactor,
+            alive: true,
+            type: "normal",
+            canShoot: Math.random() < enemyShootChance,
+            shootTimer: 60 + Math.random() * 30
+        });
+    }
+
+    if (!bossActive && spawnKamikaze) {
+        const originX = Math.random() * (canvas.width - 44) + 2;
+        const originY = -42;
+        const speed = enemyBaseSpeed * enemySpeedFactor * 1.20;
+        enemies.push({
+            x: originX,
+            y: originY,
+            size: 40,
+            speed,
+            alive: true,
+            type: "kamikaze"
         });
     }
 
@@ -654,51 +876,133 @@ function loop() {
     const nextEnemies = [];
     for (const en of enemies) {
         if (!en.alive) continue;
-        en.y += en.speed;
-
-        // Draw enemy as UFO/flying saucer
-        const centerX = en.x + en.size / 2;
-        const centerY = en.y + en.size / 2;
-        
-        // Main saucer disc
-        ctx.fillStyle = "#f05";
-        ctx.beginPath();
-        ctx.ellipse(centerX, centerY - 2, en.size * 0.5, en.size * 0.35, 0, 0, Math.PI * 2);
-        ctx.fill();
-        
-        // Top dome
-        ctx.fillStyle = "#f57";
-        ctx.beginPath();
-        ctx.ellipse(centerX, centerY - 8, en.size * 0.25, en.size * 0.25, 0, 0, Math.PI * 2);
-        ctx.fill();
-        
-        // Lights on saucer
-        ctx.fillStyle = "#ff6";
-        for (let i = -2; i <= 2; i++) {
-            if (i === 0) continue;
-            ctx.beginPath();
-            ctx.arc(centerX + i * 6, centerY + 2, 3, 0, Math.PI * 2);
-            ctx.fill();
+        if (en.type === "kamikaze") {
+            const targetX = player.x;
+            const targetY = player.y;
+            const dx = targetX - (en.x + en.size / 2);
+            const dy = targetY - (en.y + en.size / 2);
+            const dist = Math.hypot(dx, dy) || 1;
+            en.x += dx / dist * en.speed;
+            en.y += dy / dist * en.speed;
+        } else {
+            en.y += en.speed;
         }
-        
-        // Bottom pod
-        ctx.fillStyle = "#d03";
-        ctx.beginPath();
-        ctx.ellipse(centerX, centerY + 6, en.size * 0.15, en.size * 0.2, 0, 0, Math.PI * 2);
-        ctx.fill();
+
+        if (enemyImageLoaded) {
+            ctx.drawImage(enemyImage, en.x, en.y, en.size, en.size);
+        } else {
+            const centerX = en.x + en.size / 2;
+            const centerY = en.y + en.size / 2;
+
+            ctx.save();
+            ctx.shadowColor = "rgba(0,0,0,0.35)";
+            ctx.shadowBlur = 6;
+            ctx.shadowOffsetX = 2;
+            ctx.shadowOffsetY = 2;
+
+            // Main saucer body
+            const bodyGradient = ctx.createLinearGradient(centerX - en.size * 0.45, centerY - en.size * 0.03, centerX + en.size * 0.45, centerY + en.size * 0.18);
+            bodyGradient.addColorStop(0, "#b0c7d6");
+            bodyGradient.addColorStop(0.35, "#d8eaf4");
+            bodyGradient.addColorStop(0.7, "#93a8c3");
+            bodyGradient.addColorStop(1, "#5a6f8b");
+            ctx.fillStyle = bodyGradient;
+            ctx.beginPath();
+            ctx.ellipse(centerX, centerY + 4, en.size * 0.44, en.size * 0.18, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Underside shading
+            ctx.fillStyle = "rgba(20,40,70,0.35)";
+            ctx.beginPath();
+            ctx.ellipse(centerX, centerY + 8, en.size * 0.38, en.size * 0.12, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Dome
+            const domeGradient = ctx.createRadialGradient(centerX, centerY - en.size * 0.16, 0, centerX, centerY - en.size * 0.16, en.size * 0.22);
+            domeGradient.addColorStop(0, "#8ee2ff");
+            domeGradient.addColorStop(0.6, "#4d93d4");
+            domeGradient.addColorStop(1, "#102a4a");
+            ctx.fillStyle = domeGradient;
+            ctx.beginPath();
+            ctx.ellipse(centerX, centerY - en.size * 0.18, en.size * 0.28, en.size * 0.16, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = "rgba(255,255,255,0.55)";
+            ctx.beginPath();
+            ctx.ellipse(centerX - en.size * 0.08, centerY - en.size * 0.26, en.size * 0.08, en.size * 0.05, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.shadowBlur = 0;
+            ctx.shadowOffsetX = 0;
+            ctx.shadowOffsetY = 0;
+
+            // Lights
+            const lightPositions = [-0.28, -0.12, 0.04, 0.20, 0.36];
+            lightPositions.forEach((offset, idx) => {
+                const hue = idx % 2 === 0 ? "#ffd966" : "#ff6a30";
+                ctx.fillStyle = hue;
+                ctx.beginPath();
+                ctx.arc(centerX + en.size * offset, centerY + en.size * 0.04, en.size * 0.05, 0, Math.PI * 2);
+                ctx.fill();
+            });
+
+            // Bottom thrusters
+            ctx.fillStyle = "rgba(255,130,35,0.8)";
+            ctx.beginPath();
+            ctx.ellipse(centerX - en.size * 0.18, centerY + en.size * 0.18, en.size * 0.08, en.size * 0.05, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.ellipse(centerX + en.size * 0.18, centerY + en.size * 0.18, en.size * 0.08, en.size * 0.05, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.restore();
+        }
+
+        if (en.type === "kamikaze" && !playerImmune &&
+            en.y + en.size > py - 22 &&
+            en.y < py + 18 &&
+            en.x < px + 18 &&
+            en.x + en.size > px - 18) {
+            createExplosion(px, py, 4);
+            en.alive = false;
+            lives = Math.max(0, lives - 2);
+            document.getElementById("lives").innerText = lives;
+            playSound(60, "sawtooth", 0.5);
+            if (lives <= 0) {
+                createExplosion(px, py, 5);
+                gameActive = false;
+                setTimeout(() => {
+                    document.getElementById("gameOver").style.display = "flex";
+                    document.getElementById("finalScore").innerText = "PONTUAÇÃO: " + score;
+                }, 400);
+                return;
+            }
+            continue;
+        }
+
+        if (en.canShoot) {
+            en.shootTimer -= 1;
+            if (en.shootTimer <= 0) {
+                spawnEnemyBullet(en);
+                en.canShoot = false;
+            }
+        }
 
         // Bullet collision
         let hit = false;
         for (const pr of projectiles) {
+            if (pr.source !== "player" && pr.source !== "wingman") continue;
             if (pr.x > en.x && pr.x < en.x + en.size &&
                 pr.y > en.y && pr.y < en.y + en.size) {
                 for (let i = 0; i < 12; i++)
                     particles.push(new Particle(en.x + en.size / 2, en.y + en.size / 2, i % 2 ? "#f05" : "#fa0"));
-                pr.y = -999; // mark for removal
+                pr.active = false;
                 score += 100;
-                difficulty = Math.min(difficulty + 0.001, 0.14);
+                checkUpgrades();
+                spawnLifeBoxIfNeeded();
+                difficulty = Math.min(difficulty + 0.001, 0.35);
                 document.getElementById("score").innerText = score;
-                playSound(160, "square", 0.18);
+                playEnemyExplosionSound();
                 hit = true;
                 break;
             }
@@ -723,9 +1027,15 @@ function loop() {
             en.x < px + 18 &&
             en.x + en.size > px - 18) {
             createExplosion(px, py, 3);
-            lives--;
-            document.getElementById("lives").innerText = lives;
-            playSound(60, "sawtooth", 0.5);
+            if (playerShield) {
+                playerImmune = true;
+                immuneTime = 120; // 2 segundos de imortalidade
+                playSound(400, "triangle", 0.2);
+            } else {
+                lives--;
+                document.getElementById("lives").innerText = lives;
+                playSound(60, "sawtooth", 0.5);
+            }
             if (lives <= 0) {
                 createExplosion(px, py, 5);
                 gameActive = false;
@@ -742,6 +1052,70 @@ function loop() {
         if (en.y < canvas.height + 50) nextEnemies.push(en);
     }
     enemies = nextEnemies;
+
+    // Update and draw boss
+    if (boss && boss.alive) {
+        boss.y += boss.speed;
+        boss.x += boss.direction * 1;
+        if (boss.x <= 0 || boss.x + boss.width >= canvas.width) boss.direction *= -1;
+
+        // Draw boss
+        ctx.fillStyle = "#f00";
+        ctx.fillRect(boss.x, boss.y, boss.width, boss.height);
+        ctx.fillStyle = "#000";
+        ctx.fillRect(boss.x + 10, boss.y + 10, boss.width - 20, boss.height - 20);
+        ctx.fillStyle = "#f00";
+        ctx.fillRect(boss.x + 20, boss.y + 20, boss.width - 40, boss.height - 40);
+
+        // Check collision with projectiles
+        for (const pr of projectiles) {
+            if (pr.y < boss.y + boss.height && pr.y + 16 > boss.y &&
+                pr.x + 2 > boss.x && pr.x - 2 < boss.x + boss.width) {
+                boss.health--;
+                pr.active = false;
+                if (boss.health <= 0) {
+                    boss.alive = false;
+                    score += 5000;
+                    document.getElementById("score").innerText = score;
+                    createExplosion(boss.x + boss.width / 2, boss.y + boss.height / 2, 10);
+                    playBossExplosionSound();
+                    bossActive = false;
+                } else {
+                    playSound(200, "square", 0.1);
+                }
+            }
+        }
+    }
+
+    // Update and draw life boxes
+    lifeBoxes = lifeBoxes.filter(lb => {
+        if (!lb.alive) return false;
+        lb.y += 2;
+        ctx.fillStyle = "#ff0";
+        ctx.fillRect(lb.x, lb.y, lb.size, lb.size);
+        ctx.fillStyle = "#000";
+        ctx.fillRect(lb.x + 2, lb.y + 2, lb.size - 4, lb.size - 4);
+        ctx.fillStyle = "#f00";
+        ctx.font = "32px monospace";
+        ctx.textAlign = "center";
+        ctx.fillText("♥", lb.x + lb.size / 2, lb.y + lb.size / 2 + 10);
+
+        // Check collision with projectiles
+        for (const pr of projectiles) {
+            if (pr.y < lb.y + lb.size && pr.y + 16 > lb.y &&
+                pr.x + 2 > lb.x && pr.x - 2 < lb.x + lb.size) {
+                lb.alive = false;
+                pr.active = false;
+                // Spawn heart
+                particles.push(new Particle(lb.x + lb.size / 2, lb.y + lb.size / 2, "#f00"));
+                lives++;
+                document.getElementById("lives").innerText = lives;
+                playSound(800, "sine", 0.4);
+                return false;
+            }
+        }
+        return lb.y < canvas.height + 50;
+    });
 }
 
 setupMobileButtons();
